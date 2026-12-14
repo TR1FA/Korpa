@@ -1,7 +1,7 @@
 /* Korpa — mesečna potrošačka korpa (PWA, bez servera; podaci ostaju na telefonu) */
 (() => {
 'use strict';
-const VERZIJA = '1.1';
+const VERZIJA = '1.2';
 const BG = {
   krediti: { name: 'Krediti i banka', e: '🏦', c: '#6366f1' },
   racuni: { name: 'Računi i pretplate', e: '🧾', c: '#0ea5e9' },
@@ -39,6 +39,7 @@ function load() {
   if (!s || !Array.isArray(s.items)) s = { v: 1, ...seed(), members: [], active: null, months: {}, collapsed: {} };
   s.months = s.months || {}; s.members = s.members || []; s.collapsed = s.collapsed || {};
   if (!Array.isArray(s.bills)) s.bills = seedBills();
+  s.rmap = s.rmap || {};  // zapamćeno: naziv sa računa → artikal u korpi
   return s;
 }
 function seedBills() { return window.KORPA_RACUNI.map(([g, name, e]) => ({ id: uid(), g, name, e, a: 0, d: null, end: '' })); }
@@ -132,6 +133,7 @@ function renderLista() {
   $('#v-lista').innerHTML = `
     <div class="toolbar">
       <label class="search"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Pretraži artikle…" value="${esc(query)}" autocomplete="off"></label>
+      <button class="ibtn solid acc" data-act="scan" aria-label="Skeniraj račun" title="Skeniraj račun"><svg><use href="#i-scan"/></svg></button>
       <button class="ibtn solid" data-act="share" aria-label="Pošalji listu"><svg><use href="#i-share"/></svg></button>
     </div>
     <div class="chips">${[['all','Sve'],['need','Za kupovinu'],['done','Kupljeno']].map(([k, l]) =>
@@ -547,6 +549,7 @@ function renderPod() {
       if (!confirm('Zameniti sve podatke na ovom telefonu podacima iz kopije?')) return;
       S = d; S.months = S.months || {}; S.members = S.members || []; S.collapsed = S.collapsed || {};
       if (!Array.isArray(S.bills)) S.bills = seedBills();
+      S.rmap = S.rmap || {};
       save(); render(); toast('Podaci su vraćeni');
     }).catch(() => toast('Fajl nije ispravna rezervna kopija'));
   };
@@ -636,6 +639,170 @@ function exportCsv() {
   download(`Korpa ${month}.csv`, '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 }
 
+/* ---------- skeniranje fiskalnog računa (QR → PURS → stavke) ---------- */
+const RACUN_API = 'https://wsizwmgcnxhmzwwwzcwh.supabase.co/functions/v1/korpa-racun';
+const CYR = { а:'a',б:'b',в:'v',г:'g',д:'d',ђ:'dj',е:'e',ж:'z',з:'z',и:'i',ј:'j',к:'k',л:'l',љ:'lj',м:'m',н:'n',њ:'nj',о:'o',
+  п:'p',р:'r',с:'s',т:'t',ћ:'c',у:'u',ф:'f',х:'h',ц:'c',ч:'c',џ:'dz',ш:'s' };
+const norm = s => String(s).toLowerCase().replace(/[а-шђјљњћџ]/g, c => CYR[c] || c).replace(/đ/g, 'dj')
+  .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const cleanName = n => String(n).replace(/\s*\([^()]{1,3}\)\s*$/, '').split('/')
+  .filter((s, k) => k === 0 || !/^\s*(kom|kom\.|kg|l|pak|g|ml|\d+)\s*$/i.test(s)).join('/').replace(/^\d{4,}\s+/, '').trim();
+const stavki = n => (n % 10 === 1 && n % 100 !== 11 ? 'stavka' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'stavke' : 'stavki');
+const fmt2 = v => { const s = (Math.round(Math.abs(+v || 0) * 100) / 100).toFixed(2).split('.'); return (v < 0 ? '−' : '') + fmtN(+s[0]) + ',' + s[1]; };
+let jsqrP;
+const loadJsQR = () => jsqrP || (jsqrP = new Promise((ok, err) => {
+  const s = document.createElement('script'); s.src = 'vendor/jsQR.min.js';
+  s.onload = () => ok(window.jsQR); s.onerror = () => { jsqrP = null; err(new Error('Čitač QR koda nije učitan — proveri internet.')); };
+  document.head.appendChild(s);
+}));
+async function decodeQR(file) {
+  const src = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, err) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => err(new Error('Slika nije mogla da se otvori.')); i.src = src; });
+    if ('BarcodeDetector' in window) {
+      try { const r = await new window.BarcodeDetector({ formats: ['qr_code'] }).detect(img); if (r[0]) return r[0].rawValue; } catch (e) {}
+    }
+    const jsQR = await loadJsQR();
+    const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
+    const W = img.naturalWidth, H = img.naturalHeight; let last = 0;
+    for (const max of [1400, 2200, 900, 3200]) {
+      const k = Math.min(1, max / Math.max(W, H)), w = Math.round(W * k), h = Math.round(H * k);
+      if (w === last) continue; last = w;
+      c.width = w; c.height = h; x.drawImage(img, 0, 0, w, h);
+      const r = jsQR(x.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'attemptBoth' });
+      if (r && r.data) return r.data;
+    }
+    return null;
+  } finally { URL.revokeObjectURL(src); }
+}
+function parseJournal(j) {  // rezerva ako PURS ne vrati spisak stavki
+  const L = String(j).split(/\r?\n/), out = [];
+  let i = L.findIndex(l => /^(Назив|Naziv)\s+(Цена|Cena)/.test(l.trim()));
+  if (i < 0) return out;
+  let name = '', prev = 0;
+  const n = v => parseFloat(v.replace(/\./g, '').replace(',', '.'));
+  for (i++; i < L.length; i++) {
+    const l = L[i]; if (/^-{10,}/.test(l.trim())) break;
+    const m = l.match(/^\s*(-?[\d.]+,\d{2})\s+(-?[\d.,]+)\s+(-?[\d.]+,\d{2})\s*$/);
+    if (m) { out.push({ n: name.trim(), q: n(m[2]), p: n(m[1]), t: n(m[3]) }); name = ''; prev = 0; }
+    else { name += prev >= 40 ? l.trimEnd() : (name ? ' ' : '') + l.trim(); prev = l.trimEnd().length; }
+  }
+  return out;
+}
+async function fetchReceipt(url) {
+  if (!/^https:\/\/suf\.purs\.gov\.rs(:443)?\/v\/?\?vl=/.test(url)) throw new Error('Ovaj QR kod nije sa fiskalnog računa.');
+  let r;
+  try { r = await fetch(RACUN_API + '?u=' + encodeURIComponent(url)); } catch (e) { throw new Error('Nema interneta — pokušaj ponovo.'); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.error) throw new Error(d.error || 'Greška ' + r.status);
+  if (!d.items || !d.items.length) d.items = parseJournal(d.journal || '');
+  if (!d.items.length) throw new Error('Na računu nisu pronađene stavke.');
+  return d;
+}
+function matchItem(name) {
+  const key = norm(name), saved = S.rmap[key];
+  if (saved && (saved === 'skip' || saved === 'other' || itemOf(saved))) return saved;
+  const words = key.split(' ');
+  let best = 'other', bs = 0;
+  for (const it of S.items) {
+    const iw = norm(it.name).split(' ').filter(w => w.length >= 3); if (!iw.length) continue;
+    const hit = iw.filter(w => { const st = w.slice(0, Math.max(3, Math.min(5, w.length - 1))); return words.some(x => x.startsWith(st)); }).length;
+    const sc = hit / iw.length + hit * 0.01;
+    if (hit && sc >= 0.5 && sc > bs) { bs = sc; best = it.id; }
+  }
+  return best;
+}
+
+function scanSheet() {
+  openSheet(`
+    <div class="sh-head"><span class="sh-e" style="--c:#0f766e"><svg><use href="#i-scan"/></svg></span>
+      <div><b>Skeniraj račun</b><small>stavke se same upisuju u korpu</small></div>
+      <button class="ibtn" data-act="close" aria-label="Zatvori"><svg><use href="#i-x"/></svg></button></div>
+    <p class="muted">Fotografiši <b>QR kod</b> sa dna fiskalnog računa — izbliza, oštro i ceo u kadru. Aplikacija preuzme stavke od Poreske uprave.</p>
+    <label class="btn primary wide big"><svg><use href="#i-camera"/></svg>Fotografiši QR kod<input type="file" id="rfile" accept="image/*" hidden></label>
+    <div class="or"><span>ili nalepi link sa računa</span></div>
+    <div class="addrow"><input id="rurl" placeholder="https://suf.purs.gov.rs/v/?vl=…" autocomplete="off" inputmode="url"><button class="btn ghost" id="rgo">Učitaj</button></div>
+    <div class="status" id="rst"></div>
+  `, sh => {
+    const st = $('#rst', sh);
+    const say = (t, err) => { st.className = 'status' + (err ? ' err' : ''); st.innerHTML = err ? esc(t) : `<span class="spin"></span>${esc(t)}`; };
+    const go = async url => {
+      try { say('Preuzimam račun od Poreske uprave…'); const d = await fetchReceipt(url.trim()); receiptSheet(d); }
+      catch (e) { say(e.message, true); }
+    };
+    $('#rfile', sh).onchange = async e => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      try {
+        say('Čitam QR kod…');
+        const url = await decodeQR(f);
+        if (!url) return say('QR kod nije pronađen. Slikaj samo QR kod, izbliza i oštro, pa probaj ponovo.', true);
+        go(url);
+      } catch (er) { say(er.message, true); }
+    };
+    $('#rgo', sh).onclick = () => { const v = $('#rurl', sh).value; v.trim() ? go(v) : $('#rurl', sh).focus(); };
+  });
+}
+
+function receiptSheet(d) {
+  const t = new Date(d.time), mk = isNaN(t) ? month : ym(t), when = isNaN(t) ? Date.now() : +t;
+  const rc = d.number || String(when);
+  const merged = {};
+  d.items.forEach(x => {
+    const name = cleanName(x.n) || x.n, k = norm(name);
+    if (!merged[k]) merged[k] = { name, q: 0, t: 0 };
+    merged[k].q += +x.q || 0; merged[k].t += +x.t || 0;
+  });
+  const lines = Object.values(merged).filter(l => l.q > 0 && l.t > 0).map(l => ({ ...l, map: matchItem(l.name), user: false }));
+  const dup = Object.values(S.months).some(m => (m.log || []).some(r => r.rc === rc));
+  const bad = d.transactionType === 1 ? 'Ovo je račun za refundaciju (povraćaj).' : d.invoiceType && d.invoiceType !== 0 ? 'Ovo nije običan račun (predračun, kopija ili obuka).' : '';
+  const opts = sel => `<option value="skip" ${sel === 'skip' ? 'selected' : ''}>⏭ Preskoči</option>
+    <option value="other" ${sel === 'other' ? 'selected' : ''}>🧾 Ostalo (samo trošak)</option>` +
+    S.groups.map(g => `<optgroup label="${g.e} ${esc(g.name)}">${S.items.filter(i => i.g === g.id).map(i =>
+      `<option value="${i.id}" ${sel === i.id ? 'selected' : ''}>${i.e} ${esc(i.name)}</option>`).join('')}</optgroup>`).join('');
+  const isItem = v => v !== 'skip' && v !== 'other';
+  openSheet(`
+    <div class="sh-head"><span class="sh-e" style="--c:#0f766e">🧾</span>
+      <div><b>${esc(d.shop || 'Fiskalni račun')}</b><small>${isNaN(t) ? '' : t.getDate() + '.' + (t.getMonth() + 1) + '.' + t.getFullYear() + '. ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') + ' · '}${lines.length} ${stavki(lines.length)} · ${fmt2(d.total ?? lines.reduce((a, l) => a + l.t, 0))} din</small></div>
+      <button class="ibtn" data-act="close" aria-label="Zatvori"><svg><use href="#i-x"/></svg></button></div>
+    ${dup ? '<div class="hint">⚠️ Ovaj račun je već unet. Ako ga dodaš ponovo, troškovi će se duplirati.</div>' : ''}
+    ${bad ? `<div class="hint">⚠️ ${bad}</div>` : ''}
+    <p class="muted">Proveri gde ide svaka stavka. Aplikacija pamti tvoj izbor za sledeći put.</p>
+    <div class="rlines">${lines.map((l, k) => `<div class="rl ${isItem(l.map) ? '' : 'noq'} ${l.map === 'skip' ? 'skip' : ''}" data-k="${k}">
+      <div class="rl-t"><b>${esc(l.name)}</b><span>${fmtQ(l.q)} × ${fmt2(l.t / l.q)} = <b>${fmt2(l.t)}</b></span></div>
+      <div class="rl-m"><select data-k="${k}" aria-label="Artikal u korpi">${opts(l.map)}</select>
+        <input data-q="${k}" inputmode="decimal" value="${fmtQ(l.q)}" aria-label="Količina u korpi"></div></div>`).join('')}</div>
+    <div class="sh-total" id="rtot"></div>
+    <button class="btn primary wide" id="rok"><svg><use href="#i-cart"/></svg>Dodaj u korpu — ${ymLabel(mk)}</button>
+  `, sh => {
+    const upd = () => {
+      const on = lines.filter(l => l.map !== 'skip');
+      $('#rtot', sh).innerHTML = `Dodaje se ${on.length} ${stavki(on.length)}: <b>${fmt2(on.reduce((a, l) => a + l.t, 0))} din</b>`;
+    };
+    upd();
+    sh.onchange = e => {
+      const k = e.target.dataset.k; if (k === undefined) return;
+      const l = lines[k]; l.map = e.target.value; l.user = true;
+      const row = e.target.closest('.rl'); row.classList.toggle('noq', !isItem(l.map)); row.classList.toggle('skip', l.map === 'skip'); upd();
+    };
+    $('#rok', sh).onclick = () => {
+      const m = S.months[mk] || (S.months[mk] = { log: [] }), rows = [];
+      lines.forEach((l, k) => {
+        if (l.user || isItem(l.map)) S.rmap[norm(l.name)] = l.map;
+        if (l.map === 'skip') return;
+        const it = isItem(l.map) && itemOf(l.map);
+        const q = it ? (num($(`[data-q="${k}"]`, sh).value) || l.q) : l.q;
+        rows.push(it ? { i: it.id, n: it.name, e: it.e, g: it.g, q, p: l.t / q, by: S.active || null, t: when, rc, src: l.name }
+                     : { i: null, n: l.name, e: '🧾', g: '', q, p: l.t / q, by: S.active || null, t: when, rc });
+      });
+      if (!rows.length) return toast('Sve stavke su preskočene');
+      m.log.push(...rows); month = mk; save(); buzz(); closeSheet(); render();
+      toast(`🧾 ${rows.length} ${stavki(rows.length)} · ${din(rows.reduce((a, r) => a + r.q * r.p, 0))} → ${ymLabel(mk)}`, () => {
+        m.log = m.log.filter(r => !rows.includes(r)); save(); render();
+      });
+    };
+  });
+}
+
 /* ---------- akcije ---------- */
 const ACT = {
   buy: a => buySheet(a.dataset.i),
@@ -653,7 +820,7 @@ const ACT = {
   },
   collapse: a => { S.collapsed[a.dataset.g] = !S.collapsed[a.dataset.g]; save(); renderListBody(); },
   filter: a => { filter = a.dataset.k; document.querySelectorAll('[data-act="filter"]').forEach(x => x.classList.toggle('on', x === a)); renderListBody(); },
-  share: shareList, sharelist: shareList, shareplan: sharePlan,
+  share: shareList, sharelist: shareList, shareplan: sharePlan, scan: () => scanSheet(),
   close: () => closeSheet(),
   members: () => memberSheet(false),
   tema: a => {
