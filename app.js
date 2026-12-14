@@ -1,7 +1,11 @@
 /* Korpa — mesečna potrošačka korpa (PWA, bez servera; podaci ostaju na telefonu) */
 (() => {
 'use strict';
-const VERZIJA = '1.0';
+const VERZIJA = '1.1';
+const BG = {
+  krediti: { name: 'Krediti i banka', e: '🏦', c: '#6366f1' },
+  racuni: { name: 'Računi i pretplate', e: '🧾', c: '#0ea5e9' },
+};
 const $ = (s, r = document) => r.querySelector(s);
 const KEY = 'korpa.v1';
 const MES = ['Januar','Februar','Mart','April','Maj','Jun','Jul','Avgust','Septembar','Oktobar','Novembar','Decembar'];
@@ -34,8 +38,10 @@ function load() {
   try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
   if (!s || !Array.isArray(s.items)) s = { v: 1, ...seed(), members: [], active: null, months: {}, collapsed: {} };
   s.months = s.months || {}; s.members = s.members || []; s.collapsed = s.collapsed || {};
+  if (!Array.isArray(s.bills)) s.bills = seedBills();
   return s;
 }
+function seedBills() { return window.KORPA_RACUNI.map(([g, name, e]) => ({ id: uid(), g, name, e, a: 0, d: null, end: '' })); }
 let S = load();
 let saveT;
 const save = () => { clearTimeout(saveT); saveT = setTimeout(() => {
@@ -51,6 +57,28 @@ const planTotal = () => S.items.reduce((a, i) => a + i.q * i.p, 0);
 const groupOf = id => S.groups.find(g => g.id === id) || { id: '', name: 'Ostalo', e: '🛒', c: '#64748b' };
 const itemOf = id => S.items.find(i => i.id === id);
 const member = id => S.members.find(m => m.id === id);
+
+/* računi i krediti */
+const paidOf = (k = month) => (S.months[k] && S.months[k].paid) || {};
+const paidSum = (k = month, g) => Object.values(paidOf(k)).filter(p => !g || p.g === g).reduce((a, p) => a + p.a, 0);
+const activeBills = (k = month) => S.bills.filter(b => !b.end || b.end >= k);
+const billsPlan = (k = month, g) => activeBills(k).filter(b => !g || b.g === g).reduce((a, b) => a + b.a, 0);
+const billOf = id => S.bills.find(b => b.id === id);
+const mIdx = k => { const [y, m] = k.split('-').map(Number); return y * 12 + m; };
+function billState(b) {
+  if (paidOf()[b.id]) return 'paid';
+  const now = ym(new Date());
+  if (month < now) return 'late';
+  if (month === now && b.d) { const day = new Date().getDate(); if (day > b.d) return 'late'; if (b.d - day <= 3) return 'soon'; }
+  return '';
+}
+function markPaid(b, a) {
+  const m = S.months[month] || (S.months[month] = { log: [] });
+  m.paid = m.paid || {};
+  m.paid[b.id] = { a, t: Date.now(), by: S.active || null, n: b.name, e: b.e, g: b.g };
+  save(); buzz(); render();
+  toast(`${b.e} ${b.name} — plaćeno ${din(a)}`, () => { delete m.paid[b.id]; save(); render(); });
+}
 
 function addPurchase(it, q, p, by) {
   if (!(q > 0)) return;
@@ -70,6 +98,22 @@ function renderTop() {
   b.innerHTML = m ? esc(initial(m.name)) : '<svg><use href="#i-user"/></svg>';
   b.style.background = m ? m.c : '';
   b.title = m ? 'Kupuje: ' + m.name : 'Ukućani';
+  const now = ym(new Date()), mm = month;
+  month = now; const due = activeBills(now).filter(x => ['late', 'soon'].includes(billState(x))).length; month = mm;
+  $('#billBadge').hidden = !due; $('#billBadge').textContent = due;
+  if (view === 'racuni') {
+    const bp = billsPlan(), ps = paidSum(), paid = paidOf();
+    const open = activeBills().filter(x => !paid[x.id]);
+    const pc = bp ? ps / bp * 100 : 0;
+    $('#hero').innerHTML = `
+      <div class="ring" style="--p:${Math.min(100, pc).toFixed(1)}"><div><b>${Math.round(pc)}%</b><small>plaćeno</small></div></div>
+      <div class="hero-nums">
+        <div><small>Plaćeno</small><b>${din(ps)}</b></div>
+        <div><small>Krediti i računi</small><b>${din(bp)}</b></div>
+        <div><small>Preostalo</small><b>${open.length} · ${din(open.reduce((a, x) => a + x.a, 0))}</b></div>
+      </div>`;
+    return;
+  }
   const plan = planTotal(), spent = spentOf(), bm = boughtMap();
   let need = 0, needCost = 0;
   S.items.forEach(i => { const r = Math.max(0, i.q - (bm[i.id] || 0)); if (r > 0) { need++; needCost += r * i.p; } });
@@ -323,6 +367,90 @@ function groupSheet(gid) {
   });
 }
 
+/* ---------- Računi i krediti ---------- */
+function renderRacuni() {
+  const paid = paidOf(), bp = billsPlan(), ps = paidSum();
+  let h = `<div class="card sum">
+      <div><small>Mesečno</small><b>${din(bp)}</b></div>
+      <div><small>Plaćeno</small><b>${fmtN(ps)}</b></div>
+      <div><small>Ostalo</small><b>${activeBills().filter(b => !paid[b.id]).length}</b></div></div>`;
+  if (!S.bills.some(b => b.a)) h += `<div class="hint">✍️ Dodirni stavku i upiši mesečni iznos, rok plaćanja i (za kredite) poslednju ratu.</div>`;
+  for (const [gid, G] of Object.entries(BG)) {
+    const bs = S.bills.filter(b => b.g === gid);
+    h += `<div class="card gcard" style="--c:${G.c}">
+      <div class="gc-h"><span class="grp-ic">${G.e}</span><b>${G.name}</b><span class="gc-sum">${din(billsPlan(month, gid))}</span></div>
+      ${bs.map(billRow).join('')}
+      <button class="btn link" data-act="newbill" data-g="${gid}"><svg><use href="#i-plus"/></svg>Dodaj</button></div>`;
+  }
+  $('#v-racuni').innerHTML = h;
+}
+function billRow(b) {
+  const p = paidOf()[b.id], st = billState(b), ended = b.end && b.end < month;
+  const left = b.end && !ended ? mIdx(b.end) - mIdx(month) + 1 : 0;
+  const sub = [
+    st === 'late' ? '<em class="late">kasni</em>' : st === 'soon' ? '<em class="soon">uskoro rok</em>' : '',
+    b.d ? `rok ${b.d}.` : '',
+    ended ? 'otplaćeno ✔' : left ? `još ${left} ${left % 10 >= 2 && left % 10 <= 4 && (left % 100 < 12 || left % 100 > 14) ? 'rate' : 'rata'}` : '',
+    p ? 'plaćeno ' + new Date(p.t).getDate() + '.' + (new Date(p.t).getMonth() + 1) + '.' : '',
+  ].filter(Boolean).join(' · ') || (b.a ? '' : 'dodirni da upišeš iznos');
+  return `<div class="bill ${st} ${ended ? 'ended' : ''}">
+    <button class="bl-n" data-act="bill" data-b="${b.id}"><span class="bl-e">${b.e}</span><span class="bl-t"><b>${esc(b.name)}</b><small>${sub}</small></span></button>
+    <span class="bl-a">${p ? fmtN(p.a) : b.a ? fmtN(b.a) : '—'}</span>
+    ${ended ? '<span></span>' : `<button class="bl-pay ${p ? 'on' : ''}" data-act="pay" data-b="${b.id}">${p ? '<svg><use href="#i-check"/></svg>' : 'Plati'}</button>`}
+  </div>`;
+}
+function billSheet(id, gId, focusAmount) {
+  const src = id && billOf(id);
+  const b = src ? { ...src } : { id: uid(), g: gId || 'racuni', name: '', e: '🧾', a: 0, d: null, end: '' };
+  const p = src && paidOf()[src.id];
+  openSheet(`
+    <div class="sh-head"><button class="sh-e pick" id="be" style="--c:${BG[b.g].c}" aria-label="Promeni ikonicu">${b.e}</button>
+      <div><b>${src ? esc(b.name) : 'Nova stavka'}</b><small>${BG[b.g].name} · ${ymLabel(month)}</small></div>
+      <button class="ibtn" data-act="close" aria-label="Zatvori"><svg><use href="#i-x"/></svg></button></div>
+    <div class="emoji-grid" id="beg" hidden>${window.KORPA_RACUNI_EMOJI.map(x => `<button data-e="${x}">${x}</button>`).join('')}</div>
+    ${src ? `<div class="paybox ${p ? 'on' : ''}">
+      <label class="fld"><span>${p ? 'Plaćeno za ' + ymLabel(month) : 'Iznos za ' + ymLabel(month) + ' (din)'}</span>
+        <input id="pa" inputmode="decimal" value="${p ? fmtQ(p.a) : b.a ? fmtQ(b.a) : ''}" placeholder="0" ${p ? 'disabled' : ''}></label>
+      <button class="btn ${p ? 'ghost' : 'primary'} wide" id="bpay"><svg><use href="#i-${p ? 'undo' : 'check'}"/></svg>${p ? 'Poništi plaćanje' : 'Označi kao plaćeno'}</button></div>` : ''}
+    <label class="fld"><span>Naziv</span><input id="bn" value="${esc(b.name)}" placeholder="npr. Vrtić" autocomplete="off"></label>
+    <div class="grid2">
+      <label class="fld"><span>Grupa</span><select id="bG">${Object.entries(BG).map(([k, G]) => `<option value="${k}" ${k === b.g ? 'selected' : ''}>${G.e} ${G.name}</option>`).join('')}</select></label>
+      <label class="fld"><span>Mesečni iznos (din)</span><input id="ba" inputmode="decimal" value="${b.a ? fmtQ(b.a) : ''}" placeholder="0"></label></div>
+    <div class="grid2">
+      <label class="fld"><span>Rok plaćanja (dan)</span><input id="bd" inputmode="numeric" value="${b.d || ''}" placeholder="npr. 15"></label>
+      <label class="fld"><span>Poslednja rata</span><input id="bE" type="month" value="${esc(b.end)}"></label></div>
+    <div class="row2">${src ? '<button class="btn danger" id="bdel"><svg><use href="#i-trash"/></svg>Obriši</button>' : '<button class="btn ghost" data-act="close">Otkaži</button>'}
+      <button class="btn primary" id="bok"><svg><use href="#i-check"/></svg>Sačuvaj</button></div>
+  `, sh => {
+    const be = $('#be', sh);
+    $('#bG', sh).onchange = e => be.style.setProperty('--c', BG[e.target.value].c);
+    if (!src) setTimeout(() => $('#bn', sh).focus(), 260);
+    else if (focusAmount) setTimeout(() => $('#ba', sh).focus(), 260);
+    sh.onclick = e => {
+      const t = e.target.closest('button'); if (!t) return;
+      if (t.id === 'be') $('#beg', sh).hidden = !$('#beg', sh).hidden;
+      if (t.dataset.e) { b.e = t.dataset.e; be.textContent = b.e; $('#beg', sh).hidden = true; }
+      if (t.id === 'bpay') {
+        if (p) { delete S.months[month].paid[src.id]; save(); closeSheet(); render(); return toast('Plaćanje je poništeno'); }
+        const a = num($('#pa', sh).value) || num($('#ba', sh).value);
+        if (!a) { $('#pa', sh).focus(); return toast('Upiši iznos'); }
+        if (!src.a) src.a = a;
+        closeSheet(); markPaid(src, a);
+      }
+      if (t.id === 'bok') {
+        const name = $('#bn', sh).value.trim(); if (!name) return toast('Upiši naziv');
+        const d = Math.round(num($('#bd', sh).value)), end = $('#bE', sh).value.trim();
+        Object.assign(b, { name, g: $('#bG', sh).value, a: num($('#ba', sh).value), d: d >= 1 && d <= 31 ? d : null, end: /^\d{4}-\d{2}$/.test(end) ? end : '' });
+        if (src) Object.assign(src, b); else S.bills.push(b);
+        save(); closeSheet(); render(); toast(`${b.e} ${name} — sačuvano`);
+      }
+      if (t.id === 'bdel' && confirm(`Obrisati „${b.name}“? Ranija plaćanja ostaju u statistici.`)) {
+        S.bills = S.bills.filter(x => x.id !== b.id); save(); closeSheet(); render(); toast('Stavka je obrisana');
+      }
+    };
+  });
+}
+
 /* ---------- Statistika ---------- */
 function renderStat() {
   const log = logOf(), spent = spentOf(), plan = planTotal();
@@ -336,7 +464,20 @@ function renderStat() {
   const base = useSpent ? spent : plan || 1;
   let acc = 0;
   const cone = rows.map(r => { const v = useSpent ? r.spent : r.plan; const a = acc; acc += v / base * 100; return `${r.g.c} ${a}% ${acc}%`; }).join(',');
-  let h = `<div class="card">
+  const parts = [
+    { e: '🛒', n: 'Korpa', c: '#0f766e', v: spent, pl: plan },
+    { e: BG.krediti.e, n: BG.krediti.name, c: BG.krediti.c, v: paidSum(month, 'krediti'), pl: billsPlan(month, 'krediti') },
+    { e: BG.racuni.e, n: BG.racuni.name, c: BG.racuni.c, v: paidSum(month, 'racuni'), pl: billsPlan(month, 'racuni') },
+  ];
+  const tv = parts.reduce((a, x) => a + x.v, 0), tp = parts.reduce((a, x) => a + x.pl, 0);
+  let h = `<div class="card"><div class="card-t">Svi troškovi <small>${ymLabel(month)}</small></div>
+    <div class="total-big"><b>${din(tv)}</b><small>od planiranih ${din(tp)}</small></div>
+    <div class="stack">${parts.map(x => x.v ? `<i style="flex:${x.v};background:${x.c}"></i>` : '').join('') || '<i style="flex:1;background:var(--line)"></i>'}</div>
+    ${parts.map(x => { const pc = x.pl ? x.v / x.pl * 100 : (x.v ? 100 : 0);
+      return `<div class="pv" style="--c:${x.c}"><div class="pv-t"><span>${x.e} ${x.n}</span><span><b>${fmtN(x.v)}</b> / ${fmtN(x.pl)} din</span></div>
+      <div class="pv-bar ${pc > 100 ? 'over' : ''}"><i style="width:${Math.min(100, pc)}%"></i></div></div>`; }).join('')}
+  </div>
+  <div class="card">
     <div class="card-t">${useSpent ? 'Potrošnja po grupama' : 'Plan po grupama'} <small>${ymLabel(month)}</small></div>
     <div class="donut-wrap"><div class="donut" style="background:conic-gradient(${cone || 'var(--line) 0 100%'})"><div><b>${fmtN(useSpent ? spent : plan)}</b><small>din</small></div></div>
     <div class="legend">${rows.filter(r => r.plan || r.spent).map(r => {
@@ -360,10 +501,10 @@ function renderStat() {
 
   // poslednjih 6 meseci
   const ks = [5, 4, 3, 2, 1, 0].map(d => ymShift(month, -d));
-  const vals = ks.map(k => spentOf(k)), mx = Math.max(plan, ...vals, 1);
-  h += `<div class="card"><div class="card-t">Poslednjih 6 meseci <small>linija = plan</small></div>
-    <div class="cols" style="--pl:${plan / mx * 100}%">${ks.map((k, j) =>
-      `<div class="col ${k === month ? 'cur' : ''}"><span class="cv">${vals[j] ? fmtQ(+(vals[j] / 1000).toFixed(vals[j] < 10000 ? 1 : 0)) + 'k' : '·'}</span><div class="ba"><i style="height:${vals[j] / mx * 100}%" class="${vals[j] > plan ? 'over' : ''}"></i></div><small>${MES[+k.split('-')[1] - 1].slice(0, 3)}</small></div>`).join('')}</div></div>`;
+  const vals = ks.map(k => spentOf(k) + paidSum(k)), mx = Math.max(tp, ...vals, 1);
+  h += `<div class="card"><div class="card-t">Poslednjih 6 meseci — sve ukupno <small>linija = plan</small></div>
+    <div class="cols" style="--pl:${tp / mx * 100}%">${ks.map((k, j) =>
+      `<div class="col ${k === month ? 'cur' : ''}"><span class="cv">${vals[j] ? fmtQ(+(vals[j] / 1000).toFixed(vals[j] < 10000 ? 1 : 0)) + 'k' : '·'}</span><div class="ba"><i style="height:${vals[j] / mx * 100}%" class="${vals[j] > tp ? 'over' : ''}"></i></div><small>${MES[+k.split('-')[1] - 1].slice(0, 3)}</small></div>`).join('')}</div></div>`;
 
   // najskuplji artikli
   const top = [...S.items].sort((a, b) => b.q * b.p - a.q * a.p).slice(0, 6);
@@ -405,6 +546,7 @@ function renderPod() {
       const d = JSON.parse(t); if (!d || !Array.isArray(d.items)) throw 0;
       if (!confirm('Zameniti sve podatke na ovom telefonu podacima iz kopije?')) return;
       S = d; S.months = S.months || {}; S.members = S.members || []; S.collapsed = S.collapsed || {};
+      if (!Array.isArray(S.bills)) S.bills = seedBills();
       save(); render(); toast('Podaci su vraćeni');
     }).catch(() => toast('Fajl nije ispravna rezervna kopija'));
   };
@@ -445,7 +587,7 @@ const b64e = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').repl
 const b64d = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
 
 function sharePlan() {
-  const d = { g: S.groups.map(g => [g.id, g.name, g.e, g.c]), i: S.items.map(i => [i.g, i.name, i.q, i.p, i.u, i.e]), m: S.members.map(m => [m.name, m.c]) };
+  const d = { g: S.groups.map(g => [g.id, g.name, g.e, g.c]), i: S.items.map(i => [i.g, i.name, i.q, i.p, i.u, i.e]), m: S.members.map(m => [m.name, m.c]), b: S.bills.map(b => [b.g, b.name, b.e, b.a, b.d, b.end]) };
   const url = location.origin + location.pathname + '#plan=' + b64e(JSON.stringify(d));
   if (navigator.share) navigator.share({ title: 'Korpa — naš mesečni plan', text: 'Otvori link da učitaš naš mesečni plan u Korpu:', url }).catch(() => {});
   else navigator.clipboard.writeText(url).then(() => toast('Link je kopiran'), () => prompt('Kopiraj link:', url));
@@ -458,6 +600,10 @@ function importPlanFromHash() {
     if (!confirm(`Učitati deljeni plan (${d.i.length} artikala, ${d.g.length} grupa)? Tvoj trenutni plan se menja, kupovine ostaju.`)) return;
     S.groups = d.g.map(([id, name, e, c]) => ({ id, name, e, c }));
     S.items = d.i.map(([g, name, q, p, u, e]) => ({ id: uid(), g, name, q, p, u, e }));
+    if (d.b) {
+      const old = S.bills;  // isti naziv = isti ID, da plaćanja ostanu vezana
+      S.bills = d.b.map(([g, name, e, a, dd, end]) => ({ id: (old.find(o => o.name === name) || { id: uid() }).id, g, name, e, a, d: dd, end }));
+    }
     if (d.m && d.m.length) {
       const old = S.members;
       S.members = d.m.map(([name, c]) => old.find(o => o.name === name) || { id: uid(), name, c });
@@ -482,7 +628,11 @@ function exportCsv() {
   const rows = [['Grupa', 'Artikal', 'Jedinica', 'Plan kol.', 'Cena (din)', 'Plan (din)', 'Kupljeno kol.', 'Potrošeno (din)']];
   S.groups.forEach(g => S.items.filter(i => i.g === g.id).forEach(i =>
     rows.push([g.name, i.name, i.u, nn(i.q), nn(i.p), nn(i.q * i.p), nn(b[i.id] || 0), nn(sp[i.id] || 0)])));
-  rows.push(['UKUPNO', '', '', '', '', nn(planTotal()), '', nn(spentOf())]);
+  rows.push(['UKUPNO KORPA', '', '', '', '', nn(planTotal()), '', nn(spentOf())]);
+  const paid = paidOf();
+  rows.push([], ['Grupa', 'Kredit / račun', 'Rok (dan)', 'Poslednja rata', '', 'Mesečno (din)', 'Plaćeno', 'Plaćeno (din)']);
+  S.bills.forEach(b => rows.push([BG[b.g].name, b.name, b.d || '', b.end, '', nn(b.a), paid[b.id] ? 'da' : 'ne', nn(paid[b.id] ? paid[b.id].a : 0)]));
+  rows.push(['UKUPNO KREDITI I RAČUNI', '', '', '', '', nn(billsPlan()), '', nn(paidSum())]);
   download(`Korpa ${month}.csv`, '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 }
 
@@ -493,6 +643,14 @@ const ACT = {
   edit: a => editSheet(a.dataset.i),
   new: a => editSheet(null, a.dataset.g),
   group: a => groupSheet(a.dataset.g),
+  bill: a => { const b = billOf(a.dataset.b); billSheet(b.id, null, !b.a); },
+  newbill: a => billSheet(null, a.dataset.g),
+  pay: a => {
+    const b = billOf(a.dataset.b), m = S.months[month], p = m && m.paid && m.paid[b.id];
+    if (p) { delete m.paid[b.id]; save(); render(); return toast(`${b.e} ${b.name} — plaćanje poništeno`, () => { m.paid[b.id] = p; save(); render(); }); }
+    if (!b.a) return billSheet(b.id, null, true);
+    markPaid(b, b.a);
+  },
   collapse: a => { S.collapsed[a.dataset.g] = !S.collapsed[a.dataset.g]; save(); renderListBody(); },
   filter: a => { filter = a.dataset.k; document.querySelectorAll('[data-act="filter"]').forEach(x => x.classList.toggle('on', x === a)); renderListBody(); },
   share: shareList, sharelist: shareList, shareplan: sharePlan,
@@ -506,7 +664,7 @@ const ACT = {
   },
   csv: exportCsv,
   backup: () => download(`Korpa rezervna kopija ${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(S), 'application/json'),
-  clearmonth: () => { if (logOf().length && confirm(`Obrisati sve kupovine za ${ymLabel(month)}?`)) { delete S.months[month]; save(); render(); toast('Kupovine su obrisane'); } },
+  clearmonth: () => { if (logOf().length && confirm(`Obrisati sve kupovine za ${ymLabel(month)}? Plaćeni računi ostaju.`)) { S.months[month].log = []; save(); render(); toast('Kupovine su obrisane'); } },
   reset: () => { if (confirm('Vratiti početni plan iz Excela? Tvoje izmene plana se brišu (kupovine i ukućani ostaju).')) { Object.assign(S, seed()); save(); render(); toast('Početni plan je vraćen'); } },
 };
 document.addEventListener('click', e => {
@@ -551,9 +709,10 @@ function render() {
   renderTop();
   if (view === 'lista') renderLista();
   if (view === 'budzet') renderBudzet();
+  if (view === 'racuni') renderRacuni();
   if (view === 'stat') renderStat();
   if (view === 'pod') renderPod();
-  $('#fab').hidden = !(view === 'lista' || view === 'budzet');
+  $('#fab').hidden = !['lista', 'budzet', 'racuni'].includes(view);
 }
 function go(v) {
   view = v;
@@ -565,7 +724,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => go(b.da
 $('#mPrev').onclick = () => { month = ymShift(month, -1); render(); };
 $('#mNext').onclick = () => { month = ymShift(month, 1); render(); };
 $('#btnMember').onclick = () => memberSheet(false);
-$('#fab').onclick = () => editSheet(null);
+$('#fab').onclick = () => view === 'racuni' ? billSheet(null) : editSheet(null);
 
 importPlanFromHash();
 render();

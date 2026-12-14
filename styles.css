@@ -167,6 +167,30 @@ main{max-width:760px;margin:0 auto;padding:14px 14px 0}
 .te{font-size:22px}.tn{flex:1;min-width:0}.tn small{display:block;color:var(--mute);font-size:12px}
 .toprow b{font-variant-numeric:tabular-nums;white-space:nowrap}
 
+/* računi i krediti */
+.hint{background:#f9731614;border:1px dashed #f9731666;border-radius:14px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+.bill{display:grid;grid-template-columns:1fr auto 64px;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.bill:nth-last-child(2){border-bottom:0}
+.bl-n{display:flex;align-items:center;gap:10px;text-align:left;min-width:0}
+.bl-e{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-size:21px;flex:none;background:color-mix(in srgb,var(--c) 14%,transparent)}
+.bl-t{min-width:0}.bl-t b{display:block;font-size:15px;font-weight:600;line-height:1.2}
+.bl-t small{display:block;color:var(--mute);font-size:12px;margin-top:1px}
+.bl-t em{font-style:normal;font-weight:700;padding:1px 6px;border-radius:6px}
+.bl-t em.late{background:#dc26261a;color:var(--bad)}.bl-t em.soon{background:#f9731620;color:#c2410c}
+:root[data-theme=dark] .bl-t em.soon{color:#fdba74}
+.bl-a{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bl-pay{height:34px;border-radius:999px;border:1.5px solid var(--c);color:var(--c);font-weight:700;font-size:13.5px;display:grid;place-items:center}
+.bl-pay.on{background:var(--ok);border-color:var(--ok);color:#fff}.bl-pay svg{width:18px;height:18px;stroke-width:3}
+.bill.paid .bl-a{color:var(--ok)}.bill.late .bl-a{color:var(--bad)}
+.bill.ended{opacity:.5}
+.paybox{background:var(--soft);border-radius:16px;padding:2px 12px 12px;margin-bottom:4px}
+.paybox.on{background:#16a34a14;box-shadow:inset 0 0 0 1.5px #16a34a55}
+.paybox .fld input{background:var(--card)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.total-big{text-align:center;margin:2px 0 10px}.total-big b{display:block;font-size:26px;letter-spacing:-.5px}.total-big small{color:var(--mute)}
+.tabs button{position:relative}
+.badge{position:absolute;top:3px;left:calc(50% + 8px);min-width:18px;height:18px;border-radius:9px;background:var(--bad);color:#fff;font-size:11px;line-height:18px;padding:0 5px;font-weight:700}
+
 /* podešavanja */
 .seg{display:flex;background:var(--soft);border-radius:13px;padding:4px}
 .seg button{flex:1;height:38px;border-radius:10px;font-weight:600;color:var(--mute)}

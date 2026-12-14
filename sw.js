@@ -1,5 +1,5 @@
 // Povećaj CACHE pri svakom izdanju, da instalirane aplikacije povuku nove fajlove.
-const CACHE = 'korpa-1.0';
+const CACHE = 'korpa-1.1';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'data.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

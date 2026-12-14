@@ -58,6 +58,24 @@ window.KORPA_PLAN = [
   ]},
 ];
 
+// Krediti i računi — iznose upisuje korisnik u aplikaciji. [grupa, naziv, ikonica]
+window.KORPA_RACUNI = [
+  ['krediti', 'Stambeni kredit', '🏠'],
+  ['krediti', 'Keš kredit', '💵'],
+  ['krediti', 'Kreditna kartica Gold', '💳'],
+  ['krediti', 'Kreditna kartica Panter', '💳'],
+  ['krediti', 'Održavanje računa', '🏦'],
+  ['racuni', 'EPS struja', '⚡'],
+  ['racuni', 'Informatika', '🏘️'],
+  ['racuni', 'Gas', '🔥'],
+  ['racuni', 'MTS', '📞'],
+  ['racuni', 'Kasko za auto', '🚗'],
+  ['racuni', 'Yettel internet', '📶'],
+  ['racuni', 'TV pretplata', '📺'],
+];
+window.KORPA_RACUNI_EMOJI = ('🏠 💵 💳 🏦 💶 💰 🧾 ⚡ 💡 🔥 💧 🏘️ 🗑️ ♨️ 📞 📱 📶 🌐 📺 🎬 🎵 🚗 ⛽ 🅿️ 🛡️ 🏥 💊 🎓 📚 👶 🏋️ 🐱 ' +
+  '🔧 ✈️ 🎁 📦').split(' ');
+
 // Predlog ikonice po ključnoj reči (za nove artikle)
 window.KORPA_EMOJI_HINTS = [
   ['mlek', '🥛'], ['jogurt', '🍶'], ['sir', '🧀'], ['kajmak', '🧈'], ['puter', '🧈'], ['maslac', '🧈'],
