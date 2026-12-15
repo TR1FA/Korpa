@@ -91,9 +91,10 @@ window.KORPA_EMOJI_HINTS = [
   ['salat', '🥗'], ['pasulj', '🫘'], ['kukuruz', '🌽'], ['pečurk', '🍄'],
   ['deterdž', '🧽'], ['sapun', '🧼'], ['šampon', '🧴'], ['pasta za zube', '🪥'], ['četkic', '🪥'],
   ['toalet', '🧻'], ['papir', '🧻'], ['salvet', '🧻'], ['prašak', '🧺'], ['omekš', '🌸'], ['sunđer', '🧽'],
-  ['pelen', '👶'], ['mačk', '🐈'], ['pas', '🐕'], ['posip', '🪣'], ['baterij', '🔋'], ['sijalic', '💡'],
+  ['pelen', '👶'], ['tablet', '💊'], ['kapsul', '💊'], ['vitamin', '💊'], ['sirup', '🍯'],
+  ['kapi', '💧'], ['sprej', '🧴'], ['krem', '🧴'], ['injekc', '💉'], ['flaster', '🩹'], ['cucl', '🍼'], ['mačk', '🐈'], ['pas', '🐕'], ['posip', '🪣'], ['baterij', '🔋'], ['sijalic', '💡'],
 ];
 
 window.KORPA_EMOJI_SET = ('🛒 🥛 🧀 🧈 🥚 🍞 🥐 🥖 🥩 🍗 🥓 🌭 🐟 🍤 🍕 🍝 🍜 🍚 🥟 🌾 🫒 🧂 🍬 🍯 ' +
   '☕ 🍵 🧃 💧 🫧 🍺 🍷 🍫 🍪 🍿 🍦 🍌 🍎 🍐 🍊 🍋 🍇 🍓 🍉 🍑 🍅 🥒 🫑 🥔 🥕 🧅 🧄 🥬 🥗 🫘 🌽 🍄 ' +
-  '🧽 🧼 🧴 🪥 🧻 🧺 🌸 🪣 👶 🐈 🐱 🐕 💊 🔋 💡 🎁').split(' ');
+  '🧽 🧼 🧴 🪥 🧻 🧺 🌸 🪣 👶 🍼 🧷 🐈 🐱 🐕 🐐 💊 💉 🩹 🔋 💡 🎁').split(' ');

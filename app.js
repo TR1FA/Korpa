@@ -1,7 +1,7 @@
 /* Korpa — mesečna potrošačka korpa (PWA, bez servera; podaci ostaju na telefonu) */
 (() => {
 'use strict';
-const VERZIJA = '1.2';
+const VERZIJA = '1.3';
 const BG = {
   krediti: { name: 'Krediti i banka', e: '🏦', c: '#6366f1' },
   racuni: { name: 'Računi i pretplate', e: '🧾', c: '#0ea5e9' },
@@ -534,7 +534,9 @@ function renderPod() {
   <div class="card"><div class="card-t">Deljenje</div>
     <button class="btn ghost wide" data-act="sharelist"><svg><use href="#i-share"/></svg>Pošalji listu za kupovinu</button>
     <button class="btn ghost wide" data-act="shareplan"><svg><use href="#i-link"/></svg>Pošalji plan ukućanima (link)</button>
-    <small class="muted">Link prenosi artikle, cene i ukućane na drugi telefon. Kupovine se vode na svakom telefonu posebno.</small></div>
+    <small class="muted">Link prenosi artikle, cene i ukućane na drugi telefon. Kupovine se vode na svakom telefonu posebno.</small>
+    <div class="fld"><span>Dobio si link? Nalepi ga ovde (instalirana aplikacija ne otvara linkove sama)</span>
+      <div class="addrow"><input id="planLink" placeholder="https://tr1fa.github.io/Korpa/#…" autocomplete="off" inputmode="url"><button class="btn ghost" data-act="importlink">Uvezi</button></div></div></div>
   <div class="card"><div class="card-t">Podaci</div>
     <button class="btn ghost wide" data-act="csv"><svg><use href="#i-download"/></svg>Izvoz za Excel — ${ymLabel(month)}</button>
     <button class="btn ghost wide" data-act="backup"><svg><use href="#i-download"/></svg>Rezervna kopija (sve)</button>
@@ -596,10 +598,35 @@ function sharePlan() {
   else navigator.clipboard.writeText(url).then(() => toast('Link je kopiran'), () => prompt('Kopiraj link:', url));
 }
 function importPlanFromHash() {
-  const m = location.hash.match(/^#plan=(.+)$/); if (!m) return;
+  const m = location.hash.match(/^#(plan|dodaj)=([A-Za-z0-9_-]+)/); if (!m) return;
   history.replaceState(null, '', location.pathname);
+  importPlan(m[1], m[2]);
+}
+// "dodaj" = samo dodaje grupe/artikle/račune koji ne postoje (po nazivu); ništa ne briše i ne menja
+function mergePlan(d) {
+  const same = (a, b) => norm(a) === norm(b), gmap = {}, newG = [], newI = [], newB = [];
+  (d.g || []).forEach(([id, name, e, c]) => {
+    const g = S.groups.find(x => x.id === id || same(x.name, name)) || newG.find(x => same(x.name, name));
+    if (g) { gmap[id] = g.id; return; }
+    const ng = { id: S.groups.some(x => x.id === id) ? uid() : id, name, e, c }; newG.push(ng); gmap[id] = ng.id;
+  });
+  (d.i || []).forEach(([g, name, q, p, u, e]) => {
+    if (!S.items.some(x => same(x.name, name)) && !newI.some(x => same(x.name, name))) newI.push({ id: uid(), g: gmap[g] || g, name, q, p, u, e });
+  });
+  (d.b || []).forEach(([g, name, e, a, dd, end]) => {
+    if (BG[g] && !S.bills.some(x => same(x.name, name))) newB.push({ id: uid(), g, name, e, a, d: dd, end });
+  });
+  if (!newI.length && !newB.length && !newG.length) return toast('Sve iz linka već postoji u korpi');
+  const list = [...newI, ...newB].map(x => x.name);
+  if (!confirm(`Dodati u korpu${newG.length ? ' (nove grupe: ' + newG.map(g => g.name).join(', ') + ')' : ''}:\n\n• ${list.join('\n• ')}\n\nPostojeće stavke se ne menjaju.`)) return;
+  S.groups.push(...newG); S.items.push(...newI); S.bills.push(...newB);
+  localStorage.setItem('korpa.welcomed', '1');
+  save(); render(); toast(`Dodato: ${list.length} ${stavki(list.length)} ✔`);
+}
+function importPlan(kind, code) {
   try {
-    const d = JSON.parse(b64d(m[1]));
+    const d = JSON.parse(b64d(code));
+    if (kind === 'dodaj') return mergePlan(d);
     if (!confirm(`Učitati deljeni plan (${d.i.length} artikala, ${d.g.length} grupa)? Tvoj trenutni plan se menja, kupovine ostaju.`)) return;
     S.groups = d.g.map(([id, name, e, c]) => ({ id, name, e, c }));
     S.items = d.i.map(([g, name, q, p, u, e]) => ({ id: uid(), g, name, q, p, u, e }));
@@ -613,7 +640,7 @@ function importPlanFromHash() {
       if (!member(S.active)) S.active = null;
     }
     localStorage.setItem('korpa.welcomed', '1');
-    save(); toast('Plan je učitan ✔');
+    save(); render(); toast('Plan je učitan ✔');
     if (!S.active && S.members.length) setTimeout(() => memberSheet(false), 400);
   } catch (e) { toast('Link nije ispravan'); }
 }
@@ -821,6 +848,11 @@ const ACT = {
   collapse: a => { S.collapsed[a.dataset.g] = !S.collapsed[a.dataset.g]; save(); renderListBody(); },
   filter: a => { filter = a.dataset.k; document.querySelectorAll('[data-act="filter"]').forEach(x => x.classList.toggle('on', x === a)); renderListBody(); },
   share: shareList, sharelist: shareList, shareplan: sharePlan, scan: () => scanSheet(),
+  importlink: () => {
+    const m = $('#planLink').value.trim().match(/#(plan|dodaj)=([A-Za-z0-9_-]+)/);
+    if (!m) return toast('To nije link iz Korpe');
+    $('#planLink').value = ''; importPlan(m[1], m[2]);
+  },
   close: () => closeSheet(),
   members: () => memberSheet(false),
   tema: a => {
